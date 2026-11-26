@@ -72,8 +72,8 @@ def analyze(path):
             sp[-1],
         ]
 
-    except Exception as e:
-        print(f"\nFailed: {path}: {e}")
+    except Exception:
+        print(f"\nFailed: {path}")
         return [NAN] * 6
 
 
