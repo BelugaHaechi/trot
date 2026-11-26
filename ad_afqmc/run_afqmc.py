@@ -5,9 +5,6 @@ from subprocess import PIPE
 
 import numpy as np
 
-os.environ[
-    "XLA_FLAGS"
-] = "--xla_force_host_platform_device_count=1 --xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
 os.environ["JAX_PLATFORM_NAME"] = "cpu"
 os.environ["JAX_ENABLE_X64"] = "True"
 import pickle
@@ -44,9 +41,32 @@ def run_afqmc(options=None, script=None, mpi_prefix=None, nproc=None):
         mpi_prefix = "mpirun "
         if nproc is not None:
             mpi_prefix += f"-np {nproc} "
-    os.system(
-        f"export OMP_NUM_THREADS=1; export MKL_NUM_THREADS=1; {mpi_prefix} python {script}"
+
+    # dsl44: compute the optimal number of threads
+    ncpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
+    if nproc > ncpus:
+        raise ValueError("MPI ranks exceed allocated CPUs")
+
+    nthreads = ncpus // nproc
+    if ncpus % nproc:
+        print(f"Warning: {ncpus % nproc} CPUs left unallocated")
+
+    print(f"MPI ranks: {nproc}, threads per rank: {nthreads}")
+
+    xla_flags = (
+        "--xla_force_host_platform_device_count=1 "
+        "--xla_cpu_multi_thread_eigen=true "
+        f"intra_op_parallelism_threads={nthreads}"
     )
+
+    cmd = (
+        f"export OMP_NUM_THREADS={nthreads}; "
+        f"export MKL_NUM_THREADS={nthreads}; "
+        f"export OPENBLAS_NUM_THREADS={nthreads}; "
+        f"export XLA_FLAGS='{xla_flags}'; "
+        f"{mpi_prefix} python {script}"
+    )
+    os.system(cmd)
     # os.system("mpirun hostname")
     # p = subprocess.run(["mpirun", "python", f"{script}"], stdout=PIPE, stderr=PIPE)
     # print(p.stderr)
