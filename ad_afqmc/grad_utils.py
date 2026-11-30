@@ -276,6 +276,36 @@ def write_integrals_lowdins(mf):
     print("nchol:",chol.shape[0])
     print("nelec:",sum(nelec))
 
+
+def write_integrals_compile_only(mf):
+    """Write untransformed AO integrals for shape-only compilation. (Ignore LAO)
+    Temporary hack by dsl44. NOT for physical calculations."""
+    mol = mf.mol
+    nbasis = mol.nao
+    nelec = mol.nelec
+    enuc = mol.energy_nuc()
+
+    h1e = np.asarray(mf.get_hcore(), dtype=np.float64)
+
+    chol = df.incore.cholesky_eri(mol, auxbasis=mf.auxbasis)
+    chol = lib.unpack_tril(chol)
+    chol = chol.reshape(-1, nbasis**2)
+
+    if isinstance(mf, scf.uhf.UHF):
+        np.savez("uhf.npz", mo_coeff=mf.mo_coeff)
+    elif isinstance(mf, scf.rhf.RHF):
+        np.savez("rhf.npz", mo_coeff=mf.mo_coeff)
+
+    pyscf_interface.write_dqmc(
+        h1e, h1e, chol, sum(nelec), nbasis, enuc,
+        ms=mol.spin,
+        filename="FCIDUMP_chol",
+    )
+
+    print("nchol:", chol.shape[0])
+    print("nelec:", sum(nelec))
+
+
 def round_to_1_sig_fig(num):
     if num == 0:
         return 0, 0

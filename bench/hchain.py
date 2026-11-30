@@ -119,7 +119,11 @@ coords[:, 2] = np.arange(nH) * rH
 atomstring = list(zip(atom_symbols, coords))
 mol = gto.M(atom=atomstring, basis=BASIS, verbose=3, unit="bohr")
 mf = scf.RHF(mol).density_fit(auxbasis=AUXBASIS_SPECFIC)
-mf.kernel(verbose=4) # pyright: ignore[reportAttributeAccessIssue]
+
+if options["compile_only"]: # converged SCF is also not needed if we just care about shape
+    mf.max_cycle = 0
+
+mf.kernel() # pyright: ignore[reportAttributeAccessIssue]
 
 print()
 print("AFQMC computation")
@@ -143,10 +147,15 @@ if do_nuc_grad:
     grad_utils.FD_integrals(mf)             # Integral_der.npz (also saves LAO-dm for dm0 in rot_orb)
     print("Done.")
 
-print("\nTransforming integrals...", end="")
-grad_utils.write_integrals_lowdins(mf)      # FCIDUMP_chol (LAO integrals), rhf.npz (trial wfn)
-print("Done.\nProceed to run AFQMC...")
+# technically we don't need LAOs for compiling, just the shape is enough
+if not options["compile_only"]:
+    print("\nTransforming integrals...", end="")
+    grad_utils.write_integrals_lowdins(mf)      # FCIDUMP_chol (LAO integrals), rhf.npz (trial wfn)
+    print("Done.")
+else:
+    grad_utils.write_integrals_compile_only(mf)
 
+print("Proceed to run AFQMC...")
 run_afqmc.run_afqmc(options=options, nproc=nproc)
 # bc do_grad==True, calls driver.afqmcGrad(), takes FCIDUMP_chol and rhf.npz, outputs en_der_afqmc_*.npz
 

@@ -660,8 +660,8 @@ def afqmcGrad(
     # copies of h1 and chol... LAO basis
     # later be used as INPUT for vjp for nucgrad, so we can take derivs wrt to them
     norb = ham.norb
-    rdm_op = jnp.array(ham_data["h1"]).copy()  
-    rdm_2_op = ham_data["chol"].reshape((-1,norb,norb)).copy()
+    rdm_op = jnp.array(ham_data["h1"])
+    rdm_2_op = ham_data["chol"].reshape((-1,norb,norb))
     # if the target observable is the full 2rdm, rebuild the full ERI tensor
     # from the CDERIs (which represent the 2rdm, but isn't the full thing)
     if options["ad_mode"] == "2rdm":
@@ -690,18 +690,35 @@ def afqmcGrad(
         # ham_data["chol"] = linalg_utils.modified_cholesky(eri, ham.norb, ham.nchol)
         rdm_2_op = jnp.array(eri_full).reshape(norb, norb, norb, norb)
 
-    if rank==0: print("Precomputing contractions and propagators...")
     # build trial-precontracted tensors for energy eval... LAO basis
-    ham_data = ham.rot_ham(ham_data, wave_data)
     # build constant exp_1e propagator, and mean-shift constants... LAO basis
-    ham_data = ham.prop_ham(ham_data, propagator.dt, trial, wave_data)   
-    if rank==0: print("Done. Initializing walkers...")
     # init walker population to be n_walker copies of the trial RHF det
-    prop_data = propagator.init_prop_data(trial, wave_data, ham, ham_data, init_walkers)
-    if jnp.abs(jnp.sum(prop_data["overlaps"])) < 1.0e-6:
-        raise ValueError(
-            "Initial overlaps are zero. Pass walkers with non-zero overlap."
+    if options["compile_only"]:
+        if rank == 0: print("Compile-only mode: evaluating shapes of propagation data...")
+        ham_data = jax.eval_shape(
+            lambda h, w: ham.rot_ham(h, w),
+            ham_data, wave_data,
         )
+        ham_data = jax.eval_shape(
+            lambda h, w: ham.prop_ham(h, propagator.dt, trial, w),
+            ham_data, wave_data,
+        )
+        prop_data = jax.eval_shape(
+            lambda h, w: propagator.init_prop_data(
+                trial, w, ham, h, init_walkers
+            ),
+            ham_data, wave_data,
+        )
+
+    else:
+        ham_data = ham.rot_ham(ham_data, wave_data)
+        ham_data = ham.prop_ham(ham_data, propagator.dt, trial, wave_data)
+
+        if rank == 0: print("Done. Initializing walkers...")
+        prop_data = propagator.init_prop_data(trial, wave_data, ham, ham_data, init_walkers)
+        if jnp.abs(jnp.sum(prop_data["overlaps"])) < 1.0e-6:
+            raise ValueError("Initial overlaps are zero. Pass walkers with non-zero overlap.")
+
     prop_data["key"] = jax.random.PRNGKey(seed + rank)
 
     # observable, RDM1, RDM2 of the trial state, as constants
@@ -865,7 +882,16 @@ def afqmcGrad(
     # the reason is that jit-wrapped functions can't accept non-pytree args like a partial'd function
     # and jax.value_and_grad calls vjp and jit internally, so we get a nasty TypeError
     def propagate_phaseless_wrapper(obs_part_1, obs_part_2, prop_data):
-        return superblock_propagator(ham, ham_data, obs_part_1, obs_part_2, propagator, prop_data, trial, wave_data)
+        return superblock_propagator(
+            ham, ham_data, obs_part_1, obs_part_2,
+            propagator, prop_data, trial, wave_data
+        )
+    # alt version for do_grad: Pass all numerical data as dynamic arguments to support abstract compilation with eval_array
+    def propagate_phaseless_wrapper_dynamic(obs_part_1, obs_part_2, prop_data, ham_data, wave_data):
+        return superblock_propagator(
+            ham, ham_data, obs_part_1, obs_part_2,
+            propagator, prop_data, trial, wave_data
+        )
 
     # construct the zero tangent components for fwd-AD (jvp)
     def make_zero_tangent(x):
@@ -884,9 +910,11 @@ def afqmcGrad(
 
     # compile before timing each superblock
     if options["do_grad"]:
+        args = (rdm_op, rdm_2_op, prop_data, ham_data, wave_data)
+
         value_and_grad_fn = jax.jit(
             jax.value_and_grad(
-                propagate_phaseless_wrapper,
+                propagate_phaseless_wrapper_dynamic,
                 argnums=(0, 1),
                 has_aux=True,
             )
@@ -896,25 +924,31 @@ def afqmcGrad(
         if rank == 0:
             with open("jaxpr.txt", "w") as f:
                 f.write(
-                    jax.make_jaxpr(value_and_grad_fn)(rdm_op, rdm_2_op, prop_data)
+                    jax.make_jaxpr(value_and_grad_fn)(*args)
                     .pretty_print(use_color=False)
                 )
 
             import contextlib
             from jax.ad_checkpoint import print_saved_residuals
 
-            def func(rdm_op, rdm_2_op):
-                return propagate_phaseless_wrapper(rdm_op, rdm_2_op, prop_data)
+            def func(rdm_op, rdm_2_op, prop_data, ham_data, wave_data):
+                return propagate_phaseless_wrapper_dynamic(
+                    rdm_op,
+                    rdm_2_op,
+                    jax.lax.stop_gradient(prop_data),
+                    jax.lax.stop_gradient(ham_data),
+                    jax.lax.stop_gradient(wave_data),
+                )
 
             with open("saved_residuals.txt", "w") as fout:
                 with contextlib.redirect_stdout(fout):
-                    print_saved_residuals(func, rdm_op, rdm_2_op)
+                    print_saved_residuals(func, *args)
 
         # Explicit compilation on all MPI ranks
         comm.Barrier()
         t0 = time.perf_counter()
 
-        value_and_grad_fn = value_and_grad_fn.lower(rdm_op, rdm_2_op, prop_data).compile()
+        value_and_grad_fn = value_and_grad_fn.lower(*args).compile()
 
         comm.Barrier()
         if rank == 0:
@@ -971,7 +1005,7 @@ def afqmcGrad(
         if options["do_grad"]:
             # combined forward and backward pass
             # dlai: value_and_grad is more explicit than vjp
-            value, gradient = value_and_grad_fn(rdm_op, rdm_2_op, prop_data)
+            value, gradient = value_and_grad_fn(rdm_op, rdm_2_op, prop_data, ham_data, wave_data)
 
             # save values to disk
             block_energy_n, prop_data = value
