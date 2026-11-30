@@ -9,11 +9,11 @@ from scipy.optimize import curve_fit
 
 plt.rcParams["font.family"] = "Noto Sans"
 
-nh = np.array([2, 4, 8, 16, 32, 64])
-
 job_csv = Path(sys.argv[1])
 df = pd.read_csv(job_csv)
-pss = {}
+
+nh = np.sort(df["nH"].unique())
+mem = {}
 for _, row in df.iterrows():
     # Determine checkpoint strategy
     if row["n_steps_per_ckpt"]:
@@ -25,20 +25,20 @@ for _, row in df.iterrows():
     else:
         name = "None"
 
-    if name not in pss:
-        pss[name] = np.full(len(nh), np.nan)
+    if name not in mem:
+        mem[name] = np.full(len(nh), np.nan)
 
     try:
         with open(Path(row["workdir"]) / "memtot.json") as f:
-            mem = json.load(f)
+            data = json.load(f)
 
         i = np.where(nh == row["nH"])[0][0]
-        pss[name][i] = mem["peak_pss_gib"]
+        mem[name][i] = data["peak_pss_gib"]
 
     except (OSError, ValueError, KeyError) as e:
         print(f"Failed: {row['workdir']}: {e}")
 
-for name, values in pss.items():
+for name, values in mem.items():
     print(f"{name:>6}: {np.round(values, 3)}")
 
 styles = {
@@ -72,7 +72,7 @@ fig.subplots_adjust(right=0.82)
 def model(n, C, a, b):
     return C + a * n**2 + b * n**3
 
-for name, values in pss.items():
+for name, values in mem.items():
     y = np.asarray(values, dtype=float)
     color, alpha = styles[name]
 
@@ -150,7 +150,7 @@ ax.set_yscale("log")
 
 ax.set_xticks(nh)
 ax.set_xticklabels(nh)
-ax.set_xlim(1.7, 100)
+ax.set_xlim(1.7, np.max(nh) * 1.7)
 
 ax.grid(alpha=0.2)
 ax.set_axisbelow(True)
@@ -226,7 +226,7 @@ plt.savefig(
 # Scaling regression
 print("\nEffective memory scaling exponents:")
 
-for name, values in pss.items():
+for name, values in mem.items():
     y = np.asarray(values, dtype=float)
 
     exponents = np.diff(np.log(y)) / np.diff(np.log(nh))

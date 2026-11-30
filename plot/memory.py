@@ -9,9 +9,9 @@ Command line tool, argument: PID in filename formatted as PID.csv
 """
 
 
-root_pid = int(sys.argv[1])
+memlog = sys.argv[1]
 
-df = pd.read_csv(f"{root_pid}.csv")
+df = pd.read_csv(f"{memlog}.csv")
 
 total = df[df["name"] == "TOTAL"]
 processes = df[df["name"] != "TOTAL"]
@@ -56,7 +56,7 @@ ax.legend()
 fig.tight_layout()
 
 plt.savefig(
-    f"{root_pid}.png",
+    f"{memlog}.png",
     dpi=300,
     bbox_inches="tight",
 )
