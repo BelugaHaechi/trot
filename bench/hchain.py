@@ -42,6 +42,7 @@ defaults = {
 
     # Differentiation
     "do_nuc_grad": False,
+    "compile_only": False,
     "orbital_rotation": False,
     "n_steps_per_ckpt": 0,
     "n_ene_per_ckpt": 1,
@@ -75,6 +76,7 @@ g.add_argument("--n_eql", type=int)
 
 g = parser.add_argument_group("Differentiation")
 g.add_argument("--do_nuc_grad", action=argparse.BooleanOptionalAction)
+g.add_argument("--compile_only", action=argparse.BooleanOptionalAction)
 g.add_argument("--orbital_rotation", action=argparse.BooleanOptionalAction)
 g.add_argument("--n_steps_per_ckpt", type=int)
 g.add_argument("--n_ene_per_ckpt", type=int)
@@ -142,7 +144,7 @@ print("Done.\nProceed to run AFQMC...")
 run_afqmc.run_afqmc(options=options, nproc=nproc)
 # bc do_grad==True, calls driver.afqmcGrad(), takes FCIDUMP_chol and rhf.npz, outputs en_der_afqmc_*.npz
 
-if do_nuc_grad:
+if do_nuc_grad and not options["compile_only"]:
     grad_utils.calculate_nuc_gradients(uhf=False) # uses Integral_der and en_der_afqmc_*
 
     print("\nReference gradients")

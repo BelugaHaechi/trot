@@ -5,6 +5,7 @@ import numpy as np
 
 os.environ["JAX_PLATFORM_NAME"] = "cpu"
 os.environ["JAX_ENABLE_X64"] = "True"
+import json
 import pickle
 from copy import deepcopy
 from functools import partial
@@ -747,13 +748,14 @@ def afqmcGrad(
 
     # Start timing iterations after compilation
     init_time = time.time() - init
-    if rank == 0:
+    if rank == 0 and not options["compile_only"]:
         print("# Equilibration sweeps:")
         print("#   Iter        Block energy      Walltime")
         print(f"# {0:5d}      {prop_data['e_estimate']:.9e}     {init_time:.2f} ")
     comm.Barrier()
 
     for n in range(1, neql + 1):
+        if options["compile_only"]: break
         block_energy_n, prop_data = propagate_eq_fn(ham_data, prop_data, wave_data)
 
         # preprocessing of the data: wrap them into len-1 arrays, for comm.Reduce
@@ -916,8 +918,37 @@ def afqmcGrad(
 
         comm.Barrier()
         if rank == 0:
-            print('#')
+            print("#")
             print(f"# Sampling compilation walltime: {time.perf_counter() - t0:.3f} s")
+
+            # Compiled memory analysis (per MPI rank)
+            try:
+                stats = value_and_grad_fn.memory_analysis()
+                mem = {
+                    key: int(getattr(stats, key))
+                    for key in dir(stats)
+                    if key.endswith("_in_bytes")
+                }
+                total = (
+                    mem["argument_size_in_bytes"]
+                    + mem["output_size_in_bytes"]
+                    + mem["temp_size_in_bytes"]
+                    - mem["alias_size_in_bytes"]
+                )
+                mem["total_size_in_bytes"] = total
+                print(f"# Sampling memory estimate: {total / 2**30:.6f} GiB")
+
+                with open("memcomp.json", "w") as f:
+                    json.dump(mem, f, indent=4)
+
+            except Exception as e:
+                print(f"# Memory analysis failed: {type(e).__name__}: {e}")
+
+    if options["compile_only"]:
+        comm.Barrier()
+        if rank == 0:
+            print("# Compile-only mode: compilation complete. Exiting AFQMC...", flush=True)
+        return None, None
 
     # Iteration 0 time now includes compilation
     comm.Barrier()

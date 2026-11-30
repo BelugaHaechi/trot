@@ -160,6 +160,10 @@ def _prep_afqmc(options=None):
     options["do_sr_ckpt"] = options.get("do_sr_ckpt", False)
     options["do_eval_ckpt"] = options.get("do_eval_ckpt", False)
 
+    options["compile_only"] = options.get("compile_only", False)
+    if options["compile_only"] and not options["do_grad"]:
+        raise ValueError("compile_only requires do_grad=True")
+
     if abs(ms) != 0:
         try:
             assert options["walker_type"] != "rhf"
@@ -297,5 +301,7 @@ if __name__ == "__main__":
     end = time.time()
     if rank == 0:
         print(f"ph_afqmc walltime: {end - init}", flush=True)
-        np.savetxt("ene_err.txt", np.array([e_afqmc, err_afqmc]))
+
+        if not options["compile_only"]:
+            np.savetxt("ene_err.txt", np.array([e_afqmc, err_afqmc]))
     comm.Barrier()
