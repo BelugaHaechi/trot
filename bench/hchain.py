@@ -147,7 +147,9 @@ if do_nuc_grad:
     grad_utils.FD_integrals(mf)             # Integral_der.npz (also saves LAO-dm for dm0 in rot_orb)
     print("Done.")
 
-# technically we don't need LAOs for compiling, just the shape is enough
+# technically we don't need LAOs for compiling, the AOs having the same shape is enough
+# FUTURE: to attack even larger systems, generate abstract shapes only
+# this requires careful work to decouple materalized values from every aspect, not a priority for now
 if not options["compile_only"]:
     print("\nTransforming integrals...", end="")
     grad_utils.write_integrals_lowdins(mf)      # FCIDUMP_chol (LAO integrals), rhf.npz (trial wfn)
