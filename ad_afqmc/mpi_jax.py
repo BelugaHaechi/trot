@@ -159,6 +159,9 @@ def _prep_afqmc(options=None):
     options["n_ene_per_ckpt"] = options.get("n_ene_per_ckpt", 0)
     options["do_sr_ckpt"] = options.get("do_sr_ckpt", False)
     options["do_eval_ckpt"] = options.get("do_eval_ckpt", False)
+    options["do_scf_ckpt"] = options.get("do_scf_ckpt", False)
+    options["use_old_prop"] = options.get("use_old_prop", True)
+    options["do_prop_ckpt"] = options.get("do_prop_ckpt", False)
 
     options["compile_only"] = options.get("compile_only", False)
     if options["compile_only"] and not options["do_grad"]:
@@ -203,6 +206,8 @@ def _prep_afqmc(options=None):
             "n_ene_per_ckpt",
             "do_sr_ckpt",
             "do_eval_ckpt",
+            "use_old_prop",
+            "do_prop_ckpt",
         )
     }
     prop_options["is_ad_mode_enabled"] = is_ad_mode_enabled
@@ -216,7 +221,7 @@ def _prep_afqmc(options=None):
             ham_data["mask"] = jnp.ones(ham_data["h1"].shape)
         ham = hamiltonian.hamiltonian(nmo, nelec // 2, nchol)
         prop = propagation.propagator(**prop_options)
-        trial = wavefunctions.rhf(norb, nelec // 2)
+        trial = wavefunctions.rhf(norb, nelec // 2, do_scf_ckpt=options["do_scf_ckpt"])
         wave_data = jnp.array(np.load("rhf.npz")["mo_coeff"]) #jnp.eye(norb)
 
     elif options["walker_type"] == "uhf":

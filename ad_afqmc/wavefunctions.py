@@ -11,7 +11,7 @@ from typing import Any, Sequence, Tuple, Union
 # os.environ['JAX_DISABLE_JIT'] = 'True'
 import jax.numpy as jnp
 import jax.scipy as jsp
-from jax import jit, lax, vmap
+from jax import jit, lax, vmap, checkpoint
 
 from ad_afqmc import linalg_utils
 
@@ -183,6 +183,8 @@ class rhf(wave_function):
     )
     n_opt_iter: int = 30
 
+    do_scf_ckpt: bool = False
+
     @partial(jit, static_argnums=0)
     def calc_overlap(self, walker, wave_data=None):
         return jnp.linalg.det(wave_data[:,:self.nelec].T @ walker) **2
@@ -261,6 +263,9 @@ class rhf(wave_function):
         WARN:
         - getting derivs will require rev-AD through the entire SCF procedure
             - this is memory intensive (though not as so compared to AFQMC)
+                - NOTE (11/29/2026): indeed it is, memory scales as 30 XK2
+                - this makes it the highest order term! with a 30 prefactor
+                - for now, can checkpoint each SCF step
             - can be improved substantially by custom_vjp based on implicit fixed-point
                 - adjoint CPHF formulation
             - but still, AFQMC rev-AD memory is the bigger problem here!
@@ -316,6 +321,9 @@ class rhf(wave_function):
         else:
             mocc = wave_data[:, :nelec]
             dm0 = 2.0 * mocc @ mocc.T
+
+        if self.do_scf_ckpt:
+            scanned_fun = checkpoint(scanned_fun)
 
         _, mo_coeff = lax.scan(scanned_fun, dm0, None, length=self.n_opt_iter)
 

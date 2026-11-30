@@ -10,7 +10,7 @@ from typing import Any, Optional, Sequence
 # os.environ['JAX_DISABLE_JIT'] = 'True'
 import jax.numpy as jnp
 import jax.scipy as jsp
-from jax import jit, lax, random, vmap
+from jax import jit, lax, random, vmap, checkpoint
 
 from ad_afqmc import linalg_utils, sr, wavefunctions, hamiltonian
 
@@ -64,6 +64,8 @@ class propagator:
     n_ene_per_ckpt: int = 0
     do_sr_ckpt: bool = False
     do_eval_ckpt: bool = False
+    use_old_prop: bool = True
+    do_prop_ckpt: bool = False
 
     # Validate checkpointing options
     def __post_init__(self):
@@ -152,8 +154,9 @@ class propagator:
 
     # defining this separately because calculating vhs for a batch seems to be faster
     @partial(jit, static_argnums=(0,))
-    def apply_propagator(self, exp_h1, vhs_i, walker_i):
+    def apply_propagator_inefficient(self, exp_h1, vhs_i, walker_i):
         """
+        Deprecated.
         Apply the full propagator onto ONE walker. Batch called by apply_propagator_vmap()
         - NOTE: the arg vhs_i needs to be precontracted for the specific walker
         - first, apply halftime 1b prop
@@ -185,6 +188,27 @@ class propagator:
         walker_i = exp_h1.dot(walker_i)
         return walker_i
 
+
+    @partial(jit, static_argnums=(0,))
+    def apply_propagator(self, exp_h1, vhs_i, walker_i):
+        walker_i = exp_h1.dot(walker_i)
+
+        def scanned_fun(carry, n):
+            term, sum = carry
+            term = vhs_i.dot(term) / n
+            sum = sum + term
+            return (term, sum), None
+
+        (_, walker_i), _ = lax.scan(
+            scanned_fun,
+            (walker_i, walker_i),
+            jnp.arange(1, self.n_exp_terms),
+        )
+
+        walker_i = exp_h1.dot(walker_i)
+        return walker_i
+
+
     @partial(jit, static_argnums=(0,))
     def apply_propagator_vmap(self, ham, walkers, fields):
         """
@@ -201,7 +225,8 @@ class propagator:
                 walkers.shape[0], walkers.shape[1], walkers.shape[1]
             )
         )
-        return vmap(self.apply_propagator, in_axes=(None, 0, 0))(
+        vmapped_fn = self.apply_propagator if not self.use_old_prop else self.apply_propagator_inefficient
+        return vmap(vmapped_fn, in_axes=(None, 0, 0))(
             ham["exp_h1"], vhs, walkers
         )
 
@@ -252,9 +277,11 @@ class propagator:
             fields * field_shifts - field_shifts * field_shifts / 2.0, axis=1
         )
 
-        prop["walkers"] = self.apply_propagator_vmap(
-            ham, prop["walkers"], shifted_fields
-        )
+        apply_propagator_vmap = self.apply_propagator_vmap
+        if self.do_prop_ckpt:
+            apply_propagator_vmap = checkpoint(apply_propagator_vmap)
+
+        prop["walkers"] = apply_propagator_vmap(ham, prop["walkers"], shifted_fields)
 
         overlaps_new = trial.calc_overlap_vmap(prop["walkers"], wave_data)
         imp_fun, theta = self.calc_imp_fun(
