@@ -78,7 +78,8 @@ for name, values in mem.items():
 
     y = 100 * (1 - values / baseline[name])
 
-    print(f"{name:>6}: {np.round(y, 2)}")
+    print(f"{name:>6}: {np.array2string(y, 
+        formatter={'float_kind': lambda x: f'{x:5.2f}'})}")
 
     valid = np.isfinite(y)
     if not valid.any():
@@ -121,6 +122,7 @@ ax.set_xscale("log", base=2)
 ax.set_xticks(nh)
 ax.set_xticklabels(nh)
 ax.set_xlim(nh[0] / 1.2, nh[-1] * 1.7)
+ax.set_ylim(-3, 100)
 
 ax.axhline(0, color="gray", linestyle="--", linewidth=1)
 
