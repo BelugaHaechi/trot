@@ -5,6 +5,7 @@ os.environ["JAX_ENABLE_X64"] = "True"
 
 import pickle
 import time
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -306,6 +307,7 @@ if __name__ == "__main__":
     end = time.time()
     if rank == 0:
         print(f"ph_afqmc walltime: {end - init}", flush=True)
+        Path("FCIDUMP_chol").unlink(missing_ok=True)
 
         if not options["compile_only"]:
             np.savetxt("ene_err.txt", np.array([e_afqmc, err_afqmc]))
