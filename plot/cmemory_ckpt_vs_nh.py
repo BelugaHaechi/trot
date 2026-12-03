@@ -233,3 +233,170 @@ for name, values in mem.items():
     exponents = np.diff(np.log(y)) / np.diff(np.log(nh))
 
     print(f"{name:>6}: {np.round(exponents, 3)}")
+
+
+# Fit CE memory model: S(T) = LA/T + BT + C
+L = 8000
+
+# ce_names = ["CE50", "CE100", "CE200", "CSR400"]
+# T = np.array([50, 100, 200, 400], dtype=float)
+
+# somehow CE50 is an outlier, using a lot less memory than expected
+# if we exclude it, the remaining 3 are very very linear
+# ce_names = ["CE100", "CE200", "CSR400"]
+# T = np.array([100, 200, 400], dtype=float)
+
+# ce_names = ["CS1", "CS2", "CS5", "CS10", "CS25", "CS50"]
+# T = np.array([1, 2, 5, 10, 25, 50], dtype=float)
+ce_names = ["CS5", "CS10", "CS25", "CS50"]
+T = np.array([5, 10, 25, 50], dtype=float)
+
+ratios = np.full(len(nh), np.nan)
+t_opts = np.full(len(nh), np.nan)
+
+fig_err, ax_err = plt.subplots(figsize=(7, 4))
+colors = plt.cm.viridis(np.linspace(0, 0.95, len(nh)))
+
+print("\nCE memory model:")
+print(f"{'nH':>5} {'A (MiB)':>12} {'B (MiB)':>12} "
+      f"{'C (MiB)':>12} {'B/A':>10} {'T_opt':>10} {'Err (%)':>10}")
+
+for i, n in enumerate(nh):
+    y = 1024 * np.array([
+        mem[name][i] if name in mem else np.nan
+        for name in ce_names
+    ])
+
+    valid = np.isfinite(y)
+
+    if valid.sum() < 3:
+        continue
+
+    M = 100
+    K = n
+    N = n // 2
+    P = 50
+
+    A = (16 * M * K * N + 24 * M + 24) / 2**20
+    Ae = (16 * M * K * N + 17 * M + 24) / 2**20
+
+    def ce_model_fixed(x, B, C):
+        T = x
+        return L * A / T + L * Ae / P + B * T + C
+
+    params, _ = curve_fit(
+        ce_model_fixed,
+        T[valid],
+        y[valid],
+        bounds=(0, np.inf),
+    )
+
+    B, C = params
+
+    ratios[i] = B / A
+    t_opts[i] = np.sqrt(L * A / B)
+
+    err = 100 * np.max(
+        np.abs(ce_model_fixed(T[valid], *params) - y[valid])
+        / y[valid]
+    )
+
+    print(f"{n:5d} {A:12.5g} {B:12.5g} {C:12.5g} "
+          f"{ratios[i]:10.3f} {t_opts[i]:10.3f} {err:10.3f}")
+
+    pred = ce_model_fixed(T[valid], B, C)
+    error = 100 * (pred - y[valid]) / y[valid]
+
+    ax_err.plot(
+        T[valid], error, "o-",
+        color=colors[i],
+        markersize=4,
+        label=f"H{n}",
+    )
+
+ax_err.set_xscale("log")
+ax_err.set_xticks(T)
+ax_err.set_xticklabels(T.astype(int))
+
+ax_err.set_xlabel("Checkpoint interval")
+ax_err.set_ylabel("Relative fitting error (%)")
+
+ax_err.axhline(0, color="gray", linestyle="--")
+ax_err.grid(alpha=0.2)
+ax_err.set_axisbelow(True)
+ax_err.legend(frameon=False, fontsize=9)
+
+# fig_err.savefig(
+#     f"plot/cmemory-fit-error-{job_csv.stem}.png",
+#     dpi=300,
+#     bbox_inches="tight",
+# )
+
+# Checkpointing strategy as x-axis
+fig, ax = plt.subplots(figsize=(8, 4.3))
+
+cs_T = np.array([1, 2, 5, 10, 25, 50])
+ce_T = np.array([50, 100, 200, 400])
+
+cs_names = [f"CS{t}" for t in cs_T]
+ce_names = ["CE50", "CE100", "CE200", "CSR400"]
+
+colors = plt.cm.viridis(np.linspace(0, 0.95, len(nh)))
+
+for i, n in enumerate(nh):
+    cs_y = np.array([
+        mem[name][i] if name in mem else np.nan
+        for name in cs_names
+    ])
+
+    ce_y = np.array([
+        mem[name][i] if name in mem else np.nan
+        for name in ce_names
+    ])
+
+    color = colors[i]
+
+    ax.plot(
+        cs_T, cs_y, "o-",
+        color=color,
+        markersize=3,
+        linewidth=1.5,
+        label=f"H{n}",
+    )
+
+    ax.plot(
+        ce_T, ce_y, "s--",
+        color=color,
+        markersize=3,
+        linewidth=1.5,
+    )
+
+ax.set_xscale("log")
+ax.set_yscale("log")
+
+ticks = np.union1d(cs_T, ce_T)
+ax.set_xticks(ticks)
+ax.set_xticklabels(ticks)
+
+ax.set_xlabel("Checkpoint interval")
+ax.set_ylabel("Memory usage, predicted (GiB)")
+
+ax.grid(alpha=0.2)
+ax.set_axisbelow(True)
+
+handles, labels = ax.get_legend_handles_labels()
+
+handles += [
+    Line2D([0], [0], color="gray", marker="o",
+           linestyle="-", label="CS"),
+    Line2D([0], [0], color="gray", marker="s",
+           linestyle="--", label="CE"),
+]
+
+ax.legend(handles=handles, frameon=False, fontsize=9, ncol=2)
+
+plt.savefig(
+    f"plot/cmemory2-{job_csv.stem}.png",
+    dpi=300,
+    bbox_inches="tight",
+)
