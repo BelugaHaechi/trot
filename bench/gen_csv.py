@@ -13,6 +13,8 @@ strategies = [
     ("CS10",  10,  0, False),
     ("CS25",  25,  0, False),
     ("CS50",  50,  0, False),
+    ("CE100",  0,  2, False),
+    ("CE200",  0,  4, False),
 ]
 
 # suffix, do_scf_ckpt, use_old_prop, do_prop_ckpt
@@ -22,6 +24,7 @@ strategies = [
 #     ("prop-ckpt", False, False,  True),
 #     ("scf-prop-ckpt", True,  False, True),
 # ]
+
 
 # suffix, do_scf_ckpt, use_old_prop, do_prop_ckpt, energy_calc_chol_chunk_size
 configs = [
