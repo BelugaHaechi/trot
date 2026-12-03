@@ -48,6 +48,7 @@ defaults = {
     "n_ene_per_ckpt": 1,
     "do_sr_ckpt": False,
     "do_eval_ckpt": False,
+    "energy_calc_chol_chunk_size": 0,
     "do_scf_ckpt": False,
     "use_old_prop": True,
     "do_prop_ckpt": False,
@@ -85,6 +86,7 @@ g.add_argument("--n_steps_per_ckpt", type=int)
 g.add_argument("--n_ene_per_ckpt", type=int)
 g.add_argument("--do_sr_ckpt", action=argparse.BooleanOptionalAction)
 g.add_argument("--do_eval_ckpt", action=argparse.BooleanOptionalAction)
+g.add_argument("--energy_calc_chol_chunk_size", type=int)
 g.add_argument("--do_scf_ckpt", action=argparse.BooleanOptionalAction)
 g.add_argument("--use_old_prop", action=argparse.BooleanOptionalAction)
 g.add_argument("--do_prop_ckpt", action=argparse.BooleanOptionalAction)

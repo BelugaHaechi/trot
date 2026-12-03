@@ -159,7 +159,9 @@ def _prep_afqmc(options=None):
     options["n_steps_per_ckpt"] = options.get("n_steps_per_ckpt", 0)
     options["n_ene_per_ckpt"] = options.get("n_ene_per_ckpt", 0)
     options["do_sr_ckpt"] = options.get("do_sr_ckpt", False)
+
     options["do_eval_ckpt"] = options.get("do_eval_ckpt", False)
+    options["energy_calc_chol_chunk_size"] = options.get("energy_calc_chol_chunk_size", 0)
     options["do_scf_ckpt"] = options.get("do_scf_ckpt", False)
     options["use_old_prop"] = options.get("use_old_prop", True)
     options["do_prop_ckpt"] = options.get("do_prop_ckpt", False)
@@ -222,7 +224,11 @@ def _prep_afqmc(options=None):
             ham_data["mask"] = jnp.ones(ham_data["h1"].shape)
         ham = hamiltonian.hamiltonian(nmo, nelec // 2, nchol)
         prop = propagation.propagator(**prop_options)
-        trial = wavefunctions.rhf(norb, nelec // 2, do_scf_ckpt=options["do_scf_ckpt"])
+        trial = wavefunctions.rhf(
+            norb, nelec // 2,
+            do_scf_ckpt=options["do_scf_ckpt"],
+            energy_calc_chol_chunk_size=options["energy_calc_chol_chunk_size"],
+        )
         wave_data = jnp.array(np.load("rhf.npz")["mo_coeff"]) #jnp.eye(norb)
 
     elif options["walker_type"] == "uhf":

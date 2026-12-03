@@ -184,6 +184,7 @@ class rhf(wave_function):
     n_opt_iter: int = 30
 
     do_scf_ckpt: bool = False
+    energy_calc_chol_chunk_size: int = 0
 
     @partial(jit, static_argnums=0)
     def calc_overlap(self, walker, wave_data=None):
@@ -228,14 +229,54 @@ class rhf(wave_function):
 
     @partial(jit, static_argnums=0)
     def calc_energy(self, h0, rot_h1, rot_chol, walker, wave_data=None):
+        """
+        Evaluate local energy of an RHF walker, parametrized by C, with trial T.
+        E_L = E0 + E1 + E2
+        E0 is the constant Vnn
+        E1 is <T|h|C> = sum_pq h_pq <T|a*_p a_q|C> = sum_pq h_pq (C inv(T*C) T*)*
+            Note that rot_h1 = T* h
+            Additional factor of 2 comes from RHF
+        E2 is <T|v|C> = sum_pqrs v_pqrs <T|a*_p a*_q a_s a_r|C>
+            This step is most expensive and tricky.
+            First we can use CDERIs to reduce pqrs to kpq (called gij in the code)
+                = sum_k,pqrs L_pr,k L_qs,k (Gpr Gqs - Gps Gqr)
+                With RHF, first term gets factor 2, second term gets factor -1
+                Further precontractions are done to obtain rot_chol
+            Then, note that all the Cholesky factors are independent!
+                Therefore we can compute them in independent chunks, before combining the chunks
+                Having chunks with size >1 can allow vectorization to make the code faster
+                This would significantly reduce the memory scaling from cubic down to quadratic!
+        """
         ene0 = h0
         green_walker = self.calc_green(walker, wave_data)
         ene1 = 2.0 * jnp.sum(green_walker * rot_h1)
-        f = jnp.einsum("gij,jk->gik", rot_chol, green_walker.T, optimize="optimal")
-        c = vmap(jnp.trace)(f)
-        exc = jnp.sum(vmap(lambda x: x * x.T)(f))
-        ene2 = 2.0 * jnp.sum(c * c) - exc
+
+        def ene2_chunk(chol_chunk):
+            f = jnp.einsum("gij,jk->gik", chol_chunk, green_walker.T, optimize="optimal")
+            c = vmap(jnp.trace)(f)
+            exc = jnp.sum(vmap(lambda x: x * x.T)(f))
+            return 2.0 * jnp.sum(c * c) - exc
+
+        X = rot_chol.shape[0]
+        Y = self.energy_calc_chol_chunk_size
+
+        # chunk size 0 or MAX = disable chunks, use old one-piece method, no Cholesky-level ckpting
+        if Y == 0 or Y >= X: 
+            ene2 = ene2_chunk(rot_chol)
+        else:
+            # Pad the Cholesky dimension to a multiple of Q.
+            pad = (-X) % Y
+            chol_padded = jnp.pad(rot_chol, ((0, pad), (0, 0), (0, 0))) if pad else rot_chol
+            chol_chunks = chol_padded.reshape(-1, Y, *rot_chol.shape[1:])
+
+            def scanned_fun(carry, chol_chunk):
+                carry += ene2_chunk(chol_chunk)
+                return carry, None
+
+            ene2, _ = lax.scan(checkpoint(scanned_fun), 0j, chol_chunks)
+
         return ene2 + ene1 + ene0
+
 
     @partial(jit, static_argnums=0)
     def calc_energy_vmap(self, ham_data, walkers, wave_data=None):
