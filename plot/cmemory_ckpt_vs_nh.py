@@ -39,7 +39,8 @@ for _, row in df.iterrows():
         print(f"Failed: {row['workdir']}: {e}")
 
 for name, values in mem.items():
-    print(f"{name:>6}: {np.round(values, 3)}")
+    print(f"{name:>6}: {np.array2string(values, 
+        formatter={'float_kind': lambda x: f'{x:8.3g}'}, max_line_width=200)}")
 
 styles = {
     "CS1":  ("#df7500", 1.0),
@@ -197,7 +198,7 @@ legend_handles = [
     Line2D([0], [0], color="steelblue", lw=2,
            label="Checkpoint after sampling"),
     Line2D([0], [0], color="darkred", lw=2,
-           label="No checkpointing"),
+           label="No stepwise checkpointing"),
     Line2D(
         [], [],
         color="steelblue",
