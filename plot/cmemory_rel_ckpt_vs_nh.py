@@ -146,7 +146,7 @@ ax.legend(
 )
 
 plt.savefig(
-    f"plot/cmemory-reduction-{job_csv.stem}.png",
+    f"plot/cmemory-rel-{job_csv.stem}.png",
     dpi=300,
     bbox_inches="tight",
 )
